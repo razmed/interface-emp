@@ -13,7 +13,7 @@ except ImportError:
 import os
 
 class MainWindow:
-    """Fenêtre principale modernisée avec arrière-plan et recherche"""
+    """Fenêtre principale modernisée avec arrière-plan et notifications"""
     
     def __init__(self, root: ctk.CTk, db, file_handler):
         self.root = root
@@ -22,6 +22,7 @@ class MainWindow:
         self.current_folder_id = None
         self.folder_history = []
         self.is_admin_authenticated = False
+        self.notification_count = 0
         
         if NOTIFICATIONS_AVAILABLE:
             self.notification_manager = NotificationManager(root)
@@ -31,12 +32,14 @@ class MainWindow:
         # Configuration de la fenêtre
         self.root.title("Portail Document - SNTP")
         self.root.geometry("1400x900")
-        
-        # Configuration de l'arrière-plan
-        self.setup_background()
+        self.root.resizable(True, True)
         
         # Centrer la fenêtre
         self.center_window()
+        
+        # Configuration de l'arrière-plan AVANT de créer les widgets
+        self.bg_label = None
+        self.setup_background()
         
         # Créer l'interface
         self.create_widgets()
@@ -48,30 +51,43 @@ class MainWindow:
         """Configuration de l'arrière-plan avec background.png"""
         try:
             if os.path.exists("background.png"):
-                from PIL import Image, ImageTk
+                from PIL import Image
                 
                 # Charger l'image de fond
                 bg_image = Image.open("background.png")
                 # Redimensionner à la taille de la fenêtre
                 bg_image = bg_image.resize((1400, 900), Image.Resampling.LANCZOS)
                 
-                # Appliquer un overlay semi-transparent
-                overlay = Image.new('RGBA', bg_image.size, (0, 0, 0, 50))
+                # Appliquer un overlay léger pour assombrir
+                overlay = Image.new('RGBA', bg_image.size, (0, 0, 0, 40))
                 bg_image = bg_image.convert("RGBA")
                 bg_image = Image.alpha_composite(bg_image, overlay)
                 
-                self.bg_photo = ImageTk.PhotoImage(bg_image)
+                # ✅ Utiliser CTkImage au lieu de PhotoImage
+                self.bg_photo = ctk.CTkImage(
+                    light_image=bg_image,
+                    dark_image=bg_image,
+                    size=(1400, 900)
+                )
                 
                 # Label pour l'arrière-plan
-                bg_label = ctk.CTkLabel(
+                self.bg_label = ctk.CTkLabel(
                     self.root,
                     image=self.bg_photo,
                     text=""
                 )
-                bg_label.place(x=0, y=0, relwidth=1, relheight=1)
+                self.bg_label.place(x=0, y=0, relwidth=1, relheight=1)
+                self.bg_label.lower()
+                
+                print("✅ Background.png chargé avec CTkImage")
+                
+            else:
+                print("⚠️ background.png non trouvé - utilisation du fond par défaut")
+                self.root.configure(fg_color=("#1a1a2e", "#0f0f23"))
                 
         except Exception as e:
             print(f"⚠️ Erreur chargement background.png: {e}")
+            self.root.configure(fg_color=("#1a1a2e", "#0f0f23"))
     
     def center_window(self):
         """Centrer la fenêtre sur l'écran"""
@@ -85,11 +101,12 @@ class MainWindow:
     def create_widgets(self):
         """Créer les widgets de l'interface moderne"""
         # ============= NAVBAR SUPÉRIEURE =============
+        # ✅ Utiliser des couleurs hexadécimales normales (pas de rgba)
         navbar = ctk.CTkFrame(
             self.root,
             height=80,
             corner_radius=0,
-            fg_color=("#1a1a1a", "#0d0d0d"),
+            fg_color=("#1a1a1a", "#0d0d0d"),  # ✅ Couleurs hexadécimales simples
             border_width=0
         )
         navbar.pack(fill="x", side="top")
@@ -125,6 +142,45 @@ class MainWindow:
         # Frame droite pour boutons de navigation
         right_frame = ctk.CTkFrame(navbar, fg_color="transparent")
         right_frame.pack(side="right", padx=30, pady=15)
+        
+        # 🔔 BOUTON NOTIFICATIONS
+        notification_frame = ctk.CTkFrame(right_frame, fg_color="transparent")
+        notification_frame.pack(side="left", padx=5)
+        
+        self.notification_button = ctk.CTkButton(
+            notification_frame,
+            text="🔔",
+            width=50,
+            height=40,
+            font=ctk.CTkFont(size=20),
+            fg_color=("#6c757d", "#5a6268"),
+            hover_color=("#7c858d", "#6a7278"),
+            command=self.show_notifications
+        )
+        self.notification_button.pack()
+        
+        # Badge de notification (petit label rouge)
+        self.notification_badge_frame = ctk.CTkFrame(
+            notification_frame,
+            width=22,
+            height=22,
+            corner_radius=11,
+            fg_color="#dc3545"
+        )
+        self.notification_badge_frame.place(x=35, y=-5)
+        
+        self.notification_badge = ctk.CTkLabel(
+            self.notification_badge_frame,
+            text="0",
+            font=ctk.CTkFont(size=10, weight="bold"),
+            text_color="white",
+            width=22,
+            height=22
+        )
+        self.notification_badge.pack()
+        
+        # Masquer initialement
+        self.notification_badge_frame.place_forget()
         
         # Bouton Recherche
         search_button = ctk.CTkButton(
@@ -180,24 +236,63 @@ class MainWindow:
         self.admin_button.pack(side="left", padx=5)
         
         # ============= ZONE DE CONTENU =============
+        # ✅ Couleur avec opacité simulée (couleurs plus claires)
         self.content_frame = ctk.CTkFrame(
             self.root,
             corner_radius=20,
-            fg_color=("gray90", "gray13"),
+            fg_color=("#e8e8e8", "#2a2a2a"),  # ✅ Couleurs normales plus claires
             border_width=1,
             border_color=("gray80", "gray30")
         )
         self.content_frame.pack(fill="both", expand=True, padx=20, pady=20)
+        
+        # Bind pour redimensionnement du background
+        self.root.bind('<Configure>', self.on_window_resize)
+    
+    def on_window_resize(self, event):
+        """Ajuster le background lors du redimensionnement"""
+        if event.widget == self.root and self.bg_label and os.path.exists("background.png"):
+            try:
+                from PIL import Image
+                
+                width = event.width
+                height = event.height
+                
+                # Recharger et redimensionner l'image
+                bg_image = Image.open("background.png")
+                bg_image = bg_image.resize((width, height), Image.Resampling.LANCZOS)
+                
+                overlay = Image.new('RGBA', bg_image.size, (0, 0, 0, 40))
+                bg_image = bg_image.convert("RGBA")
+                bg_image = Image.alpha_composite(bg_image, overlay)
+                
+                # ✅ Mettre à jour CTkImage
+                self.bg_photo = ctk.CTkImage(
+                    light_image=bg_image,
+                    dark_image=bg_image,
+                    size=(width, height)
+                )
+                self.bg_label.configure(image=self.bg_photo)
+                self.bg_label.lower()
+                
+            except Exception as e:
+                print(f"⚠️ Erreur redimensionnement background: {e}")
     
     def create_navbar_logo(self, parent):
         """Créer le logo dans la navbar"""
         try:
             if os.path.exists("sntp.png"):
-                from PIL import Image, ImageTk
+                from PIL import Image
                 
                 logo_image = Image.open("sntp.png")
                 logo_image = logo_image.resize((50, 50), Image.Resampling.LANCZOS)
-                self.navbar_logo = ImageTk.PhotoImage(logo_image)
+                
+                # ✅ Utiliser CTkImage
+                self.navbar_logo = ctk.CTkImage(
+                    light_image=logo_image,
+                    dark_image=logo_image,
+                    size=(50, 50)
+                )
                 
                 logo_label = ctk.CTkLabel(
                     parent,
@@ -217,6 +312,111 @@ class MainWindow:
             font=ctk.CTkFont(size=32, weight="bold")
         )
         logo_label.pack(side="left", padx=(0, 15))
+    
+    def show_notifications(self):
+        """Afficher le panneau de notifications"""
+        notif_window = ctk.CTkToplevel(self.root)
+        notif_window.title("🔔 Notifications")
+        notif_window.geometry("400x500")
+        notif_window.transient(self.root)
+        
+        # Centrer la fenêtre
+        notif_window.update_idletasks()
+        x = (notif_window.winfo_screenwidth() // 2) - 200
+        y = (notif_window.winfo_screenheight() // 2) - 250
+        notif_window.geometry(f'400x500+{x}+{y}')
+        
+        # En-tête
+        header = ctk.CTkFrame(
+            notif_window,
+            height=60,
+            fg_color=("#1f538d", "#14375e"),
+            corner_radius=0
+        )
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        
+        ctk.CTkLabel(
+            header,
+            text="🔔 Centre de Notifications",
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color="white"
+        ).pack(pady=15)
+        
+        # Zone de contenu scrollable
+        scroll_frame = ctk.CTkScrollableFrame(
+            notif_window,
+            fg_color=("gray90", "gray20")
+        )
+        scroll_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        
+        # Afficher les notifications
+        if self.notification_count == 0:
+            ctk.CTkLabel(
+                scroll_frame,
+                text="📭 Aucune notification",
+                font=ctk.CTkFont(size=16),
+                text_color=("gray50", "gray60")
+            ).pack(expand=True, pady=100)
+        else:
+            for i in range(self.notification_count):
+                self.create_notification_item(scroll_frame, f"Notification {i+1}")
+        
+        # Bouton fermer
+        ctk.CTkButton(
+            notif_window,
+            text="✖️ Fermer",
+            height=40,
+            fg_color=("#dc3545", "#b02a37"),
+            hover_color=("#e04555", "#c03545"),
+            command=notif_window.destroy
+        ).pack(pady=10)
+        
+        # Réinitialiser le compteur
+        self.notification_count = 0
+        self.update_notification_badge()
+    
+    def create_notification_item(self, parent, text: str):
+        """Créer un élément de notification"""
+        item = ctk.CTkFrame(
+            parent,
+            height=80,
+            fg_color=("white", "gray30"),
+            corner_radius=10,
+            border_width=1,
+            border_color=("gray70", "gray50")
+        )
+        item.pack(fill="x", pady=5)
+        item.pack_propagate(False)
+        
+        ctk.CTkLabel(
+            item,
+            text="🔔",
+            font=ctk.CTkFont(size=24)
+        ).pack(side="left", padx=15)
+        
+        ctk.CTkLabel(
+            item,
+            text=text,
+            font=ctk.CTkFont(size=14),
+            anchor="w"
+        ).pack(side="left", fill="x", expand=True, padx=10)
+    
+    def update_notification_badge(self):
+        """Mettre à jour le badge de notifications"""
+        if self.notification_count > 0:
+            self.notification_badge.configure(text=str(self.notification_count))
+            self.notification_badge_frame.place(x=35, y=-5)  # Afficher
+        else:
+            self.notification_badge_frame.place_forget()  # Masquer
+    
+    def add_notification(self, message: str):
+        """Ajouter une notification"""
+        self.notification_count += 1
+        self.update_notification_badge()
+        
+        if self.notification_manager:
+            self.notification_manager.show_app_notification("Notification", message)
     
     def open_search(self):
         """Ouvrir la fenêtre de recherche"""
@@ -252,14 +452,7 @@ class MainWindow:
             fg_color=("#28a745", "#1e7e34")
         )
         
-        # Notification de succès
-        if self.notification_manager:
-            self.notification_manager.show_system_notification(
-                "🔐 Connexion Admin",
-                "Vous êtes maintenant connecté en tant qu'administrateur"
-            )
-        
-        # Ouvrir directement le panel admin
+        self.add_notification("Connexion administrateur réussie")
         self.open_admin()
     
     def show_admin_menu(self):
@@ -270,20 +463,17 @@ class MainWindow:
         menu_window.transient(self.root)
         menu_window.grab_set()
         
-        # Centrer
         menu_window.update_idletasks()
         x = (menu_window.winfo_screenwidth() // 2) - 150
         y = (menu_window.winfo_screenheight() // 2) - 125
         menu_window.geometry(f'300x250+{x}+{y}')
         
-        # Titre
         ctk.CTkLabel(
             menu_window,
             text="⚙️ Menu Administrateur",
             font=ctk.CTkFont(size=18, weight="bold")
         ).pack(pady=20)
         
-        # Bouton Panel Admin
         ctk.CTkButton(
             menu_window,
             text="📊 Ouvrir Panel Admin",
@@ -295,7 +485,6 @@ class MainWindow:
             command=lambda: [menu_window.destroy(), self.open_admin()]
         ).pack(pady=10)
         
-        # Bouton Recherche Admin
         ctk.CTkButton(
             menu_window,
             text="🔍 Recherche Avancée",
@@ -307,7 +496,6 @@ class MainWindow:
             command=lambda: [menu_window.destroy(), self.open_search()]
         ).pack(pady=10)
         
-        # Bouton Déconnexion
         ctk.CTkButton(
             menu_window,
             text="🚪 Se Déconnecter",
@@ -333,13 +521,7 @@ class MainWindow:
                 text="⚙️ Admin",
                 fg_color=("#dc3545", "#b02a37")
             )
-            
-            # Notification de déconnexion
-            if self.notification_manager:
-                self.notification_manager.show_system_notification(
-                    "🚪 Déconnexion",
-                    "Vous avez été déconnecté du mode administrateur"
-                )
+            self.add_notification("Déconnexion administrateur")
     
     def open_admin(self):
         """Ouvrir le panneau d'administration"""
@@ -361,17 +543,14 @@ class MainWindow:
         
         self.current_folder_id = folder_id
         
-        # Activer/désactiver le bouton retour
         if self.folder_history:
             self.back_button.configure(state="normal")
         else:
             self.back_button.configure(state="disabled")
         
-        # Nettoyer le contenu précédent
         for widget in self.content_frame.winfo_children():
             widget.destroy()
         
-        # Créer le FolderView
         try:
             folder_view = FolderView(
                 self.content_frame,
@@ -384,7 +563,6 @@ class MainWindow:
             folder_view.pack(fill="both", expand=True, padx=20, pady=20)
         except Exception as e:
             print(f"❌ Erreur lors du chargement du dossier: {e}")
-            # Fallback simple
             error_label = ctk.CTkLabel(
                 self.content_frame,
                 text=f"❌ Erreur lors du chargement:\n{e}",
@@ -401,7 +579,6 @@ class MainWindow:
         """Retourner au dossier précédent"""
         if self.folder_history:
             previous_folder_id = self.folder_history.pop()
-            
             print(f"⬅️ MAIN: Retour au dossier ID={previous_folder_id}")
             
             self.current_folder_id = previous_folder_id
@@ -411,7 +588,6 @@ class MainWindow:
             else:
                 self.back_button.configure(state="disabled")
             
-            # Nettoyer et recharger
             for widget in self.content_frame.winfo_children():
                 widget.destroy()
             
@@ -432,11 +608,11 @@ class MainWindow:
         """Rafraîchir le contenu affiché"""
         print(f"🔄 MAIN: Rafraîchissement du dossier ID={self.current_folder_id}")
         
-        # Nettoyer
+        self.add_notification("Contenu rafraîchi")
+        
         for widget in self.content_frame.winfo_children():
             widget.destroy()
         
-        # Recharger
         try:
             folder_view = FolderView(
                 self.content_frame,
